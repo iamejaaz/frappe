@@ -219,6 +219,9 @@ def transform_parameter_types(func: Callable, args: tuple, kwargs: dict, force_t
 		if isinstance(current_arg_value_after, EllipsisType):
 			raise_type_error(func, current_arg, current_arg_type, current_arg_value)
 
+		if isinstance(current_arg_value, list | dict) and current_arg_value_after == current_arg_value:
+			continue
+
 		# update the args and kwargs with possibly casted value
 		if current_arg in kwargs:
 			new_kwargs[current_arg] = current_arg_value_after
