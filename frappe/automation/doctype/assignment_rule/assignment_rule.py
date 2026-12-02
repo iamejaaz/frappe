@@ -76,8 +76,17 @@ class AssignmentRule(Document):
 			)
 
 	def apply_unassign(self, doc, assignments):
-		if self.unassign_condition and self.name in [d.assignment_rule for d in assignments]:
-			return self.clear_assignment(doc)
+		own_assignments = [d for d in assignments if d.assignment_rule == self.name]
+		if not own_assignments:
+			return False
+
+		if self.unassign_condition and self.clear_assignment(doc):
+			return True
+
+		if self.rule == "Based on Field":
+			user = self.get_user_based_on_field(doc)
+			if user and user not in [d.allocated_to for d in own_assignments]:
+				return assign_to.clear(doc.get("doctype"), doc.get("name"), ignore_permissions=True)
 
 		return False
 
@@ -183,8 +192,8 @@ class AssignmentRule(Document):
 		if not val:
 			return
 
-		if frappe.db.exists("User", val):
-			return val
+		if name := frappe.db.exists("User", val):
+			return name
 
 		# the field can also be a Data field holding the user's email
 		return get_user_by_email(val)
@@ -239,7 +248,7 @@ class AssignmentRule(Document):
 def get_assignments(doc) -> list[dict]:
 	return frappe.get_all(
 		"ToDo",
-		fields=["name", "assignment_rule"],
+		fields=["name", "assignment_rule", "allocated_to"],
 		filters=dict(
 			reference_type=doc.get("doctype"), reference_name=str(doc.get("name")), status=("!=", "Cancelled")
 		),
