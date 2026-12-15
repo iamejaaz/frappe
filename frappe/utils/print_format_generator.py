@@ -962,7 +962,9 @@ class PrintFormatGenerator:
 				# Page numbers → minimal overlay so they still repeat on every page.
 				overlay = self._render_page_no_overlay(kind)
 			if overlay:
-				overlay_css = "".join(map(str, BeautifulSoup(overlay, "html.parser").find_all("style")))
+				overlay_css = "".join(
+					str(tag) for tag in BeautifulSoup(overlay, "html.parser").find_all("style")
+				)
 				self.context[kind] = f'{overlay_css}<div id="{kind}-html">{overlay}</div>'
 			else:
 				self.context[kind] = ""
