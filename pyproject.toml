@@ -113,6 +113,9 @@ dependencies = [
     "httpx~=0.28.1",
 ]
 
+[project.scripts]
+frappe = "frappe.cli:main"
+
 [project.urls]
 Homepage = "https://frappe.io/framework"
 Repository = "https://github.com/frappe/frappe.git"
