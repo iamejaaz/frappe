@@ -23,6 +23,7 @@ from frappe.flow.daemon import lifecycle as flow_server
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 REDIS_SERVERS = ("redis-server", "valkey-server")
+SITE_DATABASE = Path(__file__).parent / "database" / "sqlite" / "site_sqlite.db.gz"
 
 
 def main():
@@ -84,6 +85,8 @@ def new(name, db_type, admin_password, apps, port, start_server, site_options):
 	commands = get_commands()
 	install_apps = [option for app in apps for option in ("--install-app", app)]
 	site_options = ["--db-type", db_type, "--admin-password", admin_password, *install_apps, *site_options]
+	if db_type == "sqlite" and not apps and SITE_DATABASE.exists() and "--source-sql" not in site_options:
+		site_options += ["--source-sql", str(SITE_DATABASE)]
 	with redis_servers():
 		try:
 			commands.main(["new-site", site, "--set-default", *site_options], standalone_mode=False)
