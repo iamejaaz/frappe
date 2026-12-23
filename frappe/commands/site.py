@@ -1660,7 +1660,7 @@ def get_standard_tables():
 	import re
 
 	tables = []
-	database_folder = os.path.join("..", "apps", "frappe", "frappe", "database", frappe.conf.db_type)
+	database_folder = frappe.get_app_path("frappe", "database", frappe.conf.db_type)
 	if frappe.conf.db_type == "sqlite":
 		import sqlite3
 		from contextlib import closing
