@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 from contextlib import suppress
+from pathlib import Path
 
 import click
 from semantic_version import Version
@@ -18,6 +19,9 @@ app_paths = None
 sites_path = os.path.abspath(os.getcwd())
 WHITESPACE_PATTERN = re.compile(r"\s+")
 HTML_COMMENT_PATTERN = re.compile(r"(<!--.*?-->)")
+BUNDLE_FILE_PATTERN = re.compile(r"\.bundle\.[^.]+\.(js|css)$")
+ISLAND_FILE_PATTERN = re.compile(r"\.island\..+\.(js|css)$")
+ISLAND_BUILD_FOLDERS = {"chunks", "assets"}
 
 
 def symlink(target, link_name, overwrite=False):
@@ -404,6 +408,52 @@ def link_assets_dir(source, target, hard_link=False):
 		shutil.copytree(source, target, dirs_exist_ok=True)
 	else:
 		symlink(source, target, overwrite=True)
+
+
+def write_assets_json():
+	"""Write `assets.json` from the bundles already built in each app's `public/dist`.
+
+	Same keys as `esbuild --using-cached`, without node.
+	"""
+	assets, assets_rtl = {}, {}
+
+	for app_path in app_paths:
+		dist_path = Path(app_path, "public", "dist")
+		prefix = f"/assets/{os.path.basename(app_path)}/dist"
+
+		for file in sorted(dist_path.rglob("*")):
+			if file.is_dir():
+				assets.update(get_island_assets(file, dist_path, prefix))
+			elif BUNDLE_FILE_PATTERN.search(file.name):
+				name, _hash, extension = file.name.rsplit(".", 2)
+				url = f"{prefix}/{file.relative_to(dist_path).as_posix()}"
+				if "-rtl" in url:
+					assets_rtl[f"rtl_{name}.{extension}"] = url
+				else:
+					assets[f"{name}.{extension}"] = url
+
+	for filename, content in (("assets.json", assets), ("assets-rtl.json", assets_rtl)):
+		Path(assets_path, filename).write_text(frappe.as_json(content))
+
+
+def get_island_assets(folder: Path, dist_path: Path, prefix: str) -> dict[str, str]:
+	parents = folder.relative_to(dist_path).parts[1:]
+	if any(part in ISLAND_BUILD_FOLDERS for part in parents):
+		return {}
+
+	files = sorted(file.name for file in folder.iterdir() if ISLAND_FILE_PATTERN.search(file.name))
+	url = f"{prefix}/{folder.relative_to(dist_path).as_posix()}"
+	css = next((file for file in files if file.endswith(".css")), None)
+
+	island_assets = {}
+	for file in files:
+		if not file.endswith(".js"):
+			continue
+		name = file[: file.rindex(".island.")]
+		island_assets[f"{name}.island.js"] = f"{url}/{file}"
+		if css:
+			island_assets[f"{name}.island.css"] = f"{url}/{css}"
+	return island_assets
 
 
 def scrub_html_template(content):
