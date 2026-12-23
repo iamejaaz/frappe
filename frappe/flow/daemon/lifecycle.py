@@ -387,7 +387,7 @@ def extension_tools(folders: list[Path]) -> list[dict]:
 def _is_daemon(pid: int) -> bool:
 	"""A stale pid file must never signal a reused pid: only our own daemon counts."""
 	result = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True)
-	return str(_flow_bin()) in result.stdout
+	return f"flow serve --uds {socket_path()}" in result.stdout
 
 
 def _alive(pid: int) -> bool:
