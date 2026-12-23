@@ -90,6 +90,8 @@ def new(name, db_type, admin_password, apps, port, start_server, site_options):
 	with redis_servers():
 		try:
 			commands.main(["new-site", site, "--set-default", *site_options], standalone_mode=False)
+			if "--source-sql" in site_options:
+				commands.main(["--site", site, "set-admin-password", admin_password], standalone_mode=False)
 		finally:
 			flow_server.stop()
 
