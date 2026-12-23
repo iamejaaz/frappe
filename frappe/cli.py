@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -53,28 +54,24 @@ def get_commands() -> click.Group:
 	return group
 
 
-@click.command()
+@click.command(context_settings={"ignore_unknown_options": True})
 @click.argument("name")
 @click.option("--db-type", default="sqlite", type=click.Choice(["sqlite", "mariadb", "postgres"]))
 @click.option("--admin-password", default="admin", help="Administrator password of the new site")
+@click.option("--app", "apps", multiple=True, help="Installed app to add to the project and its site")
 @click.option("--port", default=8000, help="Port of the web server")
 @click.option("--start", "start_server", is_flag=True, default=False, help="Start the project once created")
-def new(name, db_type, admin_password, port, start_server):
-	"Create a project folder with a site in it"
-	from frappe.bundler import make_asset_dirs, setup, write_assets_json
-
+@click.argument("site_options", nargs=-1, type=click.UNPROCESSED)
+def new(name, db_type, admin_password, apps, port, start_server, site_options):
+	"Create a project folder with a site in it. Other options are passed to new-site"
 	project = Path(name).resolve()
 	site = f"{project.name}.localhost"
 	if project.exists():
 		raise click.ClickException(f"{project} already exists")
-	if not Path(frappe.get_app_path("frappe"), "public", "dist").is_dir():
-		raise click.ClickException(
-			"This install of frappe has no built assets. Install frappe from a wheel that includes them."
-		)
 
 	(project / "sites").mkdir(parents=True)
 	(project / "logs").mkdir()
-	(project / "sites" / "apps.txt").write_text("frappe\n")
+	(project / "sites" / "apps.txt").write_text("\n".join(["frappe", *apps]) + "\n")
 	redis = f"redis://127.0.0.1:{get_free_port(port + 1)}"
 	(project / "sites" / "common_site_config.json").write_text(
 		frappe.as_json(
@@ -83,24 +80,45 @@ def new(name, db_type, admin_password, port, start_server):
 	)
 
 	enter_project(project)
+	link_assets()
 	commands = get_commands()
-	commands.main(
-		["new-site", site, "--db-type", db_type, "--admin-password", admin_password, "--set-default"],
-		standalone_mode=False,
-	)
-
-	frappe.init("", force=True)
-	setup()
-	make_asset_dirs(verbose=False)
-	write_assets_json()
-	frappe.destroy()
+	install_apps = [option for app in apps for option in ("--install-app", app)]
+	site_options = ["--db-type", db_type, "--admin-password", admin_password, *install_apps, *site_options]
+	with redis_servers():
+		try:
+			commands.main(["new-site", site, "--set-default", *site_options], standalone_mode=False)
+		finally:
+			flow_server.stop()
 
 	click.secho(f"\nCreated {project}", fg="green")
 	click.echo(f"Login as Administrator with the password: {admin_password}")
 	if start_server:
 		return commands.main(["start"], standalone_mode=False)
-	flow_server.stop()
 	click.echo(f"Start it with: cd {name} && frappe start")
+
+
+def link_assets():
+	"""Link the built assets and compile the translations of every app in apps.txt into sites/assets."""
+	from frappe import bundler
+	from frappe.gettext.translate import compile_translations
+
+	frappe.init("", force=True)
+	try:
+		bundler.setup()
+		missing = [
+			path
+			for path in bundler.app_paths
+			if any(Path(path, "public").rglob("*.bundle.*")) and not Path(path, "public", "dist").is_dir()
+		]
+		if missing:
+			raise click.ClickException(
+				f"No built assets in {', '.join(missing)}. Install these apps from wheels that include them."
+			)
+		bundler.make_asset_dirs(verbose=False)
+		bundler.write_assets_json()
+		compile_translations(verbose=False)
+	finally:
+		frappe.destroy()
 
 
 @click.command("start")
@@ -115,23 +133,39 @@ def start(port, host):
 	conf = frappe.get_common_site_config(".")
 	port = port or conf.webserver_port or 8000
 	frappe.app._site = os.environ.get("FRAPPE_SITE") or conf.default_site
+	link_assets()
 	os.environ["FRAPPE_SERVE_ASSETS"] = "1"
 
+	with redis_servers():
+		processes = [
+			subprocess.Popen([sys.executable, "-m", "frappe.utils.bench_helper", "frappe", command])
+			for command in ("worker", "schedule")
+		]
+		try:
+			click.secho(f"\nFrappe is running on http://{host}:{port}\n", fg="green")
+			uvicorn.run("frappe.asgi:application", host=host, port=port, log_level="warning")
+		finally:
+			stop_processes(processes)
+			flow_server.stop()
+
+
+@contextmanager
+def redis_servers():
+	"""Run the redis servers of common_site_config.json that are local and not running yet."""
+	conf = frappe.get_common_site_config(".")
 	processes = []
 	try:
 		processes += [start_redis(url) for url in {conf.redis_cache, conf.redis_queue} if needs_redis(url)]
-		for command in ("worker", "schedule"):
-			processes.append(
-				subprocess.Popen([sys.executable, "-m", "frappe.utils.bench_helper", "frappe", command])
-			)
-		click.secho(f"\nFrappe is running on http://{host}:{port}\n", fg="green")
-		uvicorn.run("frappe.asgi:application", host=host, port=port, log_level="warning")
+		yield
 	finally:
-		for process in reversed(processes):
-			process.terminate()
-		for process in processes:
-			process.wait()
-		flow_server.stop()
+		stop_processes(processes)
+
+
+def stop_processes(processes: list[subprocess.Popen]):
+	for process in reversed(processes):
+		process.terminate()
+	for process in processes:
+		process.wait()
 
 
 def needs_redis(url: str) -> bool:
