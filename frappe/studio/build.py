@@ -202,10 +202,15 @@ class StudioAppBuilder:
 			command += ["--database-app"]
 
 		studio_app_path = frappe.get_app_source_path("frappe", "studio", "frontend")
+		if not os.path.exists(os.path.join(studio_app_path, "node_modules", ".yarn-integrity")):
+			self._run_yarn(["yarn", "install", "--frozen-lockfile", "--production=false"], studio_app_path)
+		self._run_yarn(command, studio_app_path)
+
+	def _run_yarn(self, command: list[str], cwd: str) -> None:
 		result = subprocess.run(
 			command,
-			cwd=studio_app_path,
-			env={**os.environ, **get_node_env()},
+			cwd=cwd,
+			env={**os.environ, **get_node_env(), "CYPRESS_INSTALL_BINARY": "0"},
 			capture_output=True,
 			text=True,
 		)
