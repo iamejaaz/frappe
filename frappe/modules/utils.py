@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Union
 
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, get_file_items, get_module, now_datetime
+from frappe.utils import cint, cstr, get_bench_path, get_file_items, get_module, now_datetime
 from frappe.utils.caching import site_cache
 from frappe.utils.data import scrub
 
@@ -501,7 +501,15 @@ def get_app_path(app_name, *joins):
 
 
 def get_app_source_path(app_name, *joins):
-	"""Return source path of given app."""
+	"""Return source path of given app.
+
+	A wheel ships the source files outside the package in `<app>/_source`, and the `frappe` command
+	copies them to `apps/<app>` of the project.
+	"""
+	if os.path.isdir(get_app_path(app_name, "_source")):
+		if "public" not in joins:
+			joins = [scrub(part) for part in joins]
+		return os.path.join(get_bench_path(), "apps", app_name, *joins)
 	return get_app_path(app_name, "..", *joins)
 
 

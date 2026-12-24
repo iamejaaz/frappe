@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -45,6 +46,34 @@ def find_project(start: Path | None = None) -> Path | None:
 def enter_project(project: Path):
 	os.environ.setdefault("FRAPPE_BENCH_ROOT", str(project))
 	os.chdir(project / "sites")
+	for app in Path("apps.txt").read_text().split():
+		copy_app_source(app, project / "apps" / app)
+
+
+def copy_app_source(app: str, target: Path):
+	"""Lay out an app installed from a wheel like a checkout: its source files and a link to its package."""
+	spec = find_spec(app)
+	if not spec or not spec.origin:
+		return
+
+	package = Path(spec.origin).parent
+	source = package / "_source"
+	link = target / app
+	if not source.is_dir() or (link.exists() and not link.is_symlink()):
+		return
+
+	manifest, copied_manifest = source / "pyproject.toml", target / "pyproject.toml"
+	if (
+		link.is_symlink()
+		and link.readlink() == package
+		and copied_manifest.is_file()
+		and copied_manifest.stat().st_mtime == manifest.stat().st_mtime
+	):
+		return
+
+	link.unlink(missing_ok=True)
+	shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+	link.symlink_to(package)
 
 
 def get_commands() -> click.Group:
