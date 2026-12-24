@@ -438,7 +438,7 @@ def show_update_popup():
 def get_pyproject(app: str) -> dict | None:
 	from tomllib import load
 
-	pyproject_path = frappe.get_app_path(app, "..", "pyproject.toml")
+	pyproject_path = frappe.get_app_source_path(app, "pyproject.toml")
 
 	if not os.path.exists(pyproject_path):
 		return None
