@@ -128,7 +128,7 @@ def get_license_text(license_name: str) -> str:
 
 def copy_from_frappe(rel_path: str, new_app_path: str):
 	"""Copy files from frappe app to new app."""
-	src = Path(frappe.get_app_path("frappe", "..")) / rel_path
+	src = Path(frappe.get_app_source_path("frappe")) / rel_path
 	target = Path(new_app_path) / rel_path
 	Path(target).write_text(Path(src).read_text())
 
