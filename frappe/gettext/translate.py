@@ -18,6 +18,7 @@ from frappe.utils import get_bench_path
 
 PO_DIR = "locale"  # po and pot files go into [app]/locale
 POT_FILE = "main.pot"  # the app's pot file is always main.pot
+BUILD_OUTPUT_DIRS = ("node_modules", "public/dist", "public/studio", "public/app_builds")
 PYTHON_KEYWORDS = DEFAULT_KEYWORDS | {"_lt": None, "N_": None}
 
 
@@ -105,7 +106,7 @@ def write_binary(app: str, catalog: Catalog, locale: str) -> Path:
 
 
 def get_method_map(app: str):
-	file_path = Path(frappe.get_app_path(app)).parent / "babel_extractors.csv"
+	file_path = Path(frappe.get_app_source_path(app, "babel_extractors.csv"))
 	if file_path.exists():
 		with open(file_path) as f:
 			reader = csv.reader(f)
@@ -125,7 +126,9 @@ def generate_pot(target_app: str | None = None):
 	default_method_map = get_method_map("frappe")
 
 	for app in apps:
-		app_path = frappe.get_pymodule_path(app, "..")
+		app_path = frappe.get_app_source_path(app)
+		package_path = os.path.join(app_path, app)
+		folders = [app_path, package_path] if os.path.islink(package_path) else [app_path]
 		catalog = new_catalog(app)
 		ignored_strings = _get_ignored_strings(app)
 
@@ -142,16 +145,18 @@ def generate_pot(target_app: str | None = None):
 			subdir = os.path.basename(dirpath)
 			return not (subdir.startswith(".") or subdir.startswith("_"))
 
-		for filename, lineno, message, comments, context in extract_from_dir(
-			app_path, method_map, directory_filter=directory_filter, keywords=PYTHON_KEYWORDS
-		):
-			if not message:
-				continue
+		for folder in folders:
+			for filename, lineno, message, comments, context in extract_from_dir(
+				folder, method_map, directory_filter=directory_filter, keywords=PYTHON_KEYWORDS
+			):
+				if not message:
+					continue
 
-			if (message, context) in ignored_strings:
-				continue
+				if (message, context) in ignored_strings:
+					continue
 
-			catalog.add(message, locations=[(filename, lineno)], auto_comments=comments, context=context)
+				filename = os.path.relpath(os.path.join(folder, filename), app_path)
+				catalog.add(message, locations=[(filename, lineno)], auto_comments=comments, context=context)
 
 		pot_path = write_catalog(app, catalog)
 		print(f"POT file created at {pot_path}")
@@ -231,6 +236,10 @@ def _get_translated_strings(app: str, locale: str) -> set[tuple[str, str | None]
 	}
 
 
+def _is_build_output(directory: str) -> bool:
+	return any(f"/{name}/" in f"/{directory}/" for name in BUILD_OUTPUT_DIRS)
+
+
 def get_is_gitignored_function_for_app(app: str | None):
 	"""
 	Used to check if a directory is gitignored or not.
@@ -238,13 +247,13 @@ def get_is_gitignored_function_for_app(app: str | None):
 	"""
 	import git
 
-	if not app:
-		return lambda d: "public/dist" in d
+	if not app or os.path.islink(frappe.get_app_source_path(app, app)):
+		return _is_build_output
 
 	try:
 		repo = git.Repo(frappe.get_app_source_path(app), search_parent_directories=True)
 	except git.InvalidGitRepositoryError:
-		return lambda d: "public/dist" in d
+		return _is_build_output
 
 	submodules = [Path(repo.working_tree_dir, sm.path) for sm in repo.submodules]
 
