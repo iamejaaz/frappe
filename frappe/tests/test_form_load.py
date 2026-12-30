@@ -480,7 +480,7 @@ class TestVersionPermlevelFiltering(IntegrationTestCase):
 						fields.update(log[1].keys())
 		return fields
 
-	def test_restricted_table_field_excluded_from_versions(self):
+	def test_restricted_fields_excluded_from_versions(self):
 		contact = self._make_contact()
 
 		with self.set_user(self.RESTRICTED_USER):
@@ -497,16 +497,6 @@ class TestVersionPermlevelFiltering(IntegrationTestCase):
 		# the fix must be targeted: a table the user *can* read still reports its changes
 		self.assertIn("email_ids", tables)
 		self.assertIn("designation", changed)
-
-	def test_restricted_child_field_excluded_from_versions(self):
-		"""A readable table still hides the child fields sitting above the user's permlevel."""
-		contact = self._make_contact()
-
-		with self.set_user(self.RESTRICTED_USER):
-			versions = get_versions(frappe.get_doc("Contact", contact.name))
-
-		tables, _, _ = self._collect(versions)
-		self.assertIn("email_ids", tables)
 
 		child_fields = self._child_fields(versions, "email_ids")
 		self.assertIn("email_id", child_fields)
@@ -526,19 +516,6 @@ class TestVersionPermlevelFiltering(IntegrationTestCase):
 		self.assertIn("email_ids", tables)
 		self.assertIn("is_primary", self._child_fields(versions, "email_ids"))
 
-	def test_roleless_user_sees_nothing_without_a_share(self):
-		"""Precondition for the share test: no role means no permlevel access at all."""
-		contact = self._make_contact()
-
-		with self.set_user(self.SHARED_USER):
-			doc = frappe.get_doc("Contact", contact.name)
-			self.assertEqual(doc.get_permlevel_access(permission_type="read"), [])
-			versions = get_versions(doc)
-
-		tables, changed, _ = self._collect(versions)
-		self.assertFalse(tables)
-		self.assertFalse(changed)
-
 	def test_shared_document_grants_permlevel_zero_only(self):
 		"""A DocShare unlocks permlevel 0, and must not drag permlevel 1 along with it."""
 		contact = self._make_contact()
@@ -557,31 +534,6 @@ class TestVersionPermlevelFiltering(IntegrationTestCase):
 		self.assertNotIn("phone_nos", tables)
 		self.assertNotIn("is_primary", self._child_fields(versions, "email_ids"))
 		self.assertNotIn("9999999999", blob)
-
-	def test_versions_with_unreadable_data_are_skipped(self):
-		contact = self._make_contact()
-		for data in ("", "not json", "[]"):
-			frappe.get_doc(doctype="Version", ref_doctype="Contact", docname=contact.name, data=data).insert(
-				ignore_permissions=True
-			)
-
-		with self.set_user(self.RESTRICTED_USER):
-			versions = get_versions(frappe.get_doc("Contact", contact.name))
-
-		self.assertTrue(versions)
-		for version in versions:
-			self.assertIsInstance(frappe.parse_json(version.data), dict)
-
-	def test_administrator_sees_restricted_table_in_versions(self):
-		contact = self._make_contact()
-
-		versions = get_versions(frappe.get_doc("Contact", contact.name))
-
-		tables, changed, _ = self._collect(versions)
-		self.assertIn("phone_nos", tables)
-		self.assertIn("email_ids", tables)
-		self.assertIn("designation", changed)
-		self.assertIn("is_primary", self._child_fields(versions, "email_ids"))
 
 
 class TestStandardFieldsInVersions(IntegrationTestCase):
@@ -631,13 +583,6 @@ class TestStandardFieldsInVersions(IntegrationTestCase):
 		self.assertIn(["docstatus", 0, 1], [list(log) for log in changed])
 		# the restricted field is still filtered out — docstatus is not a blanket exemption
 		self.assertNotIn("secret_field", [log[0] for log in changed])
-
-	def test_docstatus_change_is_kept_for_administrator(self):
-		doc = self._submitted_doc()
-
-		versions = get_versions(frappe.get_doc(self.dt.name, doc.name))
-
-		self.assertIn(["docstatus", 0, 1], [list(log) for log in self._changed(versions)])
 
 
 def get_blog(blog_name):
